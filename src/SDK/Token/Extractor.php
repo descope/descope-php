@@ -269,10 +269,7 @@ final class Extractor
             $algorithmIdentifier . $bitString
         );
 
-        return sprintf(
-            "-----BEGIN PUBLIC KEY-----\n%s-----END PUBLIC KEY-----\n",
-            chunk_split(base64_encode($der), 64, "\n")
-        );
+        return $this->derToPem($der);
     }
 
     private function convertECJWKToPEM(array $jwk, array $spec): string
@@ -293,6 +290,11 @@ final class Extractor
         $bitString = "\x03" . $this->encodeLength(strlen($point)) . $point;
         $der = "\x30" . $this->encodeLength(strlen($algorithmIdentifier . $bitString)) . $algorithmIdentifier . $bitString;
 
+        return $this->derToPem($der);
+    }
+
+    private function derToPem(string $der): string
+    {
         return sprintf(
             "-----BEGIN PUBLIC KEY-----\n%s-----END PUBLIC KEY-----\n",
             chunk_split(base64_encode($der), 64, "\n")

@@ -3,21 +3,27 @@
 namespace Descope\Tests;
 
 use PHPUnit\Framework\TestCase;
-use Descope\SDK\Cache\CacheInterface;
-use Descope\SDK\Configuration\SDKConfig;
 use Descope\SDK\Exception\TokenException;
-use Descope\SDK\Token\Extractor;
 
 final class SigningAlgorithmsTest extends TestCase
 {
+    use JwtTestHelpers;
+
+    private const FIXED_VECTOR_PUBLIC_X_HEX = ['0e19d376091da556', '82846fba399bc202', '0cc323d6f80d9121', '5714b75147a4d6d6'];
+    private const FIXED_VECTOR_PUBLIC_Y_HEX = ['5ab3d1e9be4e8ac1', '06e3a0f0f1d78127', 'f5a8a46a180cb512', '4007da0c4054c90a'];
+    private const FIXED_VECTOR_SIGNATURE_HEX = [
+        'f8e4ca73236c5c82', 'bd4added6c8fe3a4', '84b99d4c70535e36', 'dbe1f00e79dd543d',
+        '004ee0fdc0c026e2', 'f60a3e9580df36c7', 'dca75ca51d8b0b51', '9bbe5a678b48a318',
+    ];
+
     private const EC_CURVES = ['P-256' => ['name' => 'prime256v1', 'hash' => 'sha256', 'size' => 32],
         'P-384' => ['name' => 'secp384r1', 'hash' => 'sha384', 'size' => 48]];
 
     public function testRs256ValidatesWithRsaAndEcKeysInJwks()
     {
-        $rsaKey = $this->rsaKey();
+        $rsaKey = $this->privateKey();
         $token = $this->tokenSignedWithRsa($rsaKey, 'RS256', 'rsa-key');
-        $jwks = [$this->ecJwk($this->ecKey('P-256'), 'P-256', 'ec-key'), $this->rsaJwk($rsaKey, 'rsa-key')];
+        $jwks = [$this->ecJwk($this->ecKey('P-256'), 'P-256', 'ec-key'), $this->jwkFromPrivateKey($rsaKey, 'rsa-key')];
 
         $this->assertSame('user-1', $this->extractorFor($jwks)->getClaims($token)['sub']);
     }
@@ -42,13 +48,13 @@ final class SigningAlgorithmsTest extends TestCase
 
     public function testPs256TokenIsRejectedAsUnsupportedAlgorithm()
     {
-        $rsaKey = $this->rsaKey();
+        $rsaKey = $this->privateKey();
         $signingInput = $this->signingInput('PS256', 'rsa-key');
         $token = $signingInput . '.' . $this->base64UrlEncode($this->opensslSign($signingInput, $rsaKey, 'sha256'));
 
         $this->expectException(TokenException::class);
         $this->expectExceptionMessage('Unsupported algorithm.');
-        $this->extractorFor([$this->rsaJwk($rsaKey, 'rsa-key')])->getClaims($token);
+        $this->extractorFor([$this->jwkFromPrivateKey($rsaKey, 'rsa-key')])->getClaims($token);
     }
 
     public function testEs256TokenIsRejectedForRsaKeyWithSameKid()
@@ -58,12 +64,12 @@ final class SigningAlgorithmsTest extends TestCase
 
         $this->expectException(TokenException::class);
         $this->expectExceptionMessage('Key type does not match the token algorithm.');
-        $this->extractorFor([$this->rsaJwk($this->rsaKey(), 'shared-kid')])->getClaims($token);
+        $this->extractorFor([$this->jwkFromPrivateKey($this->privateKey(), 'shared-kid')])->getClaims($token);
     }
 
     public function testRs256TokenIsRejectedForEcKeyWithSameKid()
     {
-        $token = $this->tokenSignedWithRsa($this->rsaKey(), 'RS256', 'shared-kid');
+        $token = $this->tokenSignedWithRsa($this->privateKey(), 'RS256', 'shared-kid');
 
         $this->expectException(TokenException::class);
         $this->expectExceptionMessage('Key type does not match the token algorithm.');
@@ -72,9 +78,9 @@ final class SigningAlgorithmsTest extends TestCase
 
     public function testHeaderAlgorithmDifferingFromJwkAlgorithmIsRejected()
     {
-        $rsaKey = $this->rsaKey();
+        $rsaKey = $this->privateKey();
         $token = $this->tokenSignedWithRsa($rsaKey, 'RS384', 'rsa-key');
-        $jwk = $this->rsaJwk($rsaKey, 'rsa-key') + ['alg' => 'RS256'];
+        $jwk = $this->jwkFromPrivateKey($rsaKey, 'rsa-key') + ['alg' => 'RS256'];
 
         $this->expectException(TokenException::class);
         $this->expectExceptionMessage('Key algorithm does not match the token algorithm.');
@@ -83,12 +89,12 @@ final class SigningAlgorithmsTest extends TestCase
 
     public function testUnknownKeyTypesAndKeysWithoutKidDoNotBreakRs256()
     {
-        $rsaKey = $this->rsaKey();
+        $rsaKey = $this->privateKey();
         $token = $this->tokenSignedWithRsa($rsaKey, 'RS256', 'rsa-key');
         $jwks = [
             ['kid' => 'oct-key', 'kty' => 'oct', 'k' => 'AAAA'],
             ['kty' => 'OKP', 'crv' => 'Ed25519', 'x' => 'AAAA'],
-            $this->rsaJwk($rsaKey, 'rsa-key'),
+            $this->jwkFromPrivateKey($rsaKey, 'rsa-key'),
         ];
 
         $this->assertSame('user-1', $this->extractorFor($jwks)->getClaims($token)['sub']);
@@ -102,6 +108,63 @@ final class SigningAlgorithmsTest extends TestCase
         $this->expectException(TokenException::class);
         $this->expectExceptionMessage('Unsupported algorithm.');
         $this->extractorFor([])->getClaims($token);
+    }
+
+    /**
+     * @dataProvider badEs256SignaturesAndKeys
+     */
+    public function testBadEs256SignatureOrKeyIsRejected(callable $tamperSignature, string $jwkCurve, string $expectedMessage)
+    {
+        $ecKey = $this->ecKey('P-256');
+        $signingInput = $this->signingInput('ES256', 'ec-key');
+        $rawSignature = $this->derToRawEcdsa($this->opensslSign($signingInput, $ecKey, 'sha256'), 32);
+        $jwkKey = $jwkCurve === 'P-256' ? $ecKey : $this->ecKey($jwkCurve);
+        $token = $signingInput . '.' . $this->base64UrlEncode($tamperSignature($rawSignature, $signingInput));
+
+        $this->expectException(TokenException::class);
+        $this->expectExceptionMessage($expectedMessage);
+        $this->extractorFor([$this->ecJwk($jwkKey, $jwkCurve, 'ec-key')])->getClaims($token);
+    }
+
+    public function badEs256SignaturesAndKeys(): array
+    {
+        return [
+            'flipped byte in signature' => [function (string $raw) {
+                $raw[10] = chr(ord($raw[10]) ^ 0x01);
+                return $raw;
+            }, 'P-256', 'Invalid signature'],
+            '63-byte signature' => [function (string $raw) {
+                return substr($raw, 0, 63);
+            }, 'P-256', 'Invalid signature'],
+            '65-byte signature' => [function (string $raw) {
+                return $raw . "\x00";
+            }, 'P-256', 'Invalid signature'],
+            'signature from a different EC key' => [function (string $raw, string $signingInput) {
+                return $this->derToRawEcdsa($this->opensslSign($signingInput, $this->ecKey('P-256'), 'sha256'), 32);
+            }, 'P-256', 'Invalid signature'],
+            'P-384 key with an ES256 token' => [function (string $raw) {
+                return $raw;
+            }, 'P-384', 'Invalid EC key for the token algorithm.'],
+        ];
+    }
+
+    public function testEs256FixedVectorWithHighBitRAndZeroLeadingSValidates()
+    {
+        $jwk = [
+            'kid' => 'ec-key',
+            'kty' => 'EC',
+            'crv' => 'P-256',
+            'x' => $this->base64UrlEncode(hex2bin(implode(self::FIXED_VECTOR_PUBLIC_X_HEX))),
+            'y' => $this->base64UrlEncode(hex2bin(implode(self::FIXED_VECTOR_PUBLIC_Y_HEX))),
+        ];
+        $rawSignature = hex2bin(implode(self::FIXED_VECTOR_SIGNATURE_HEX));
+        $token = $this->base64UrlEncode(json_encode(['alg' => 'ES256', 'kid' => 'ec-key', 'typ' => 'JWT'])) . '.' .
+            $this->base64UrlEncode(json_encode(['sub' => 'user-1', 'iss' => 'https://api.descope.com/test_project_id', 'exp' => 4102444800])) . '.' .
+            $this->base64UrlEncode($rawSignature);
+
+        $this->assertGreaterThanOrEqual(0x80, ord($rawSignature[0]));
+        $this->assertSame("\x00", $rawSignature[32]);
+        $this->assertSame('user-1', $this->extractorFor([$jwk])->getClaims($token)['sub']);
     }
 
     private function claims(array $overrides = []): array
@@ -152,28 +215,12 @@ final class SigningAlgorithmsTest extends TestCase
         return $raw;
     }
 
-    private function rsaKey()
-    {
-        return openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
-    }
-
     private function ecKey(string $curve)
     {
         return openssl_pkey_new([
             'private_key_type' => OPENSSL_KEYTYPE_EC,
             'curve_name' => self::EC_CURVES[$curve]['name'],
         ]);
-    }
-
-    private function rsaJwk($rsaKey, string $kid): array
-    {
-        $details = openssl_pkey_get_details($rsaKey)['rsa'];
-        return [
-            'kid' => $kid,
-            'kty' => 'RSA',
-            'n' => $this->base64UrlEncode($details['n']),
-            'e' => $this->base64UrlEncode($details['e']),
-        ];
     }
 
     private function ecJwk($ecKey, string $curve, string $kid): array
@@ -186,39 +233,5 @@ final class SigningAlgorithmsTest extends TestCase
             'x' => $this->base64UrlEncode(str_pad($details['x'], self::EC_CURVES[$curve]['size'], "\x00", STR_PAD_LEFT)),
             'y' => $this->base64UrlEncode(str_pad($details['y'], self::EC_CURVES[$curve]['size'], "\x00", STR_PAD_LEFT)),
         ];
-    }
-
-    private function extractorFor(array $jwks): Extractor
-    {
-        $cache = new class(['keys' => $jwks, 'fetchedAt' => time()]) implements CacheInterface {
-            private $entry;
-
-            public function __construct(array $entry)
-            {
-                $this->entry = $entry;
-            }
-
-            public function get(string $key)
-            {
-                return $this->entry;
-            }
-
-            public function set(string $key, $value, int $ttl = 3600): bool
-            {
-                return true;
-            }
-
-            public function delete(string $key): bool
-            {
-                return true;
-            }
-        };
-
-        return new Extractor(new SDKConfig(['projectId' => 'test_project_id'], $cache));
-    }
-
-    private function base64UrlEncode(string $value): string
-    {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
     }
 }
