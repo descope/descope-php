@@ -1852,7 +1852,7 @@ class User
             $body['roleNames'] = $roleNames;
         }
         if ($userTenants !== null) {
-            $body['userTenants'] = $userTenants;
+            $body['userTenantsList'] = ['items' => $userTenants];
         }
         if ($customAttributes !== null) {
             $body['customAttributes'] = $customAttributes;
