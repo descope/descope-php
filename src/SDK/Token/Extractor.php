@@ -10,6 +10,19 @@ use Descope\SDK\Configuration\SDKConfig;
 
 final class Extractor
 {
+    private const ALGORITHMS = [
+        'RS256' => ['kty' => 'RSA', 'hash' => 'sha256'],
+        'RS384' => ['kty' => 'RSA', 'hash' => 'sha384'],
+        'RS512' => ['kty' => 'RSA', 'hash' => 'sha512'],
+        'ES256' => ['kty' => 'EC', 'hash' => 'sha256', 'crv' => 'P-256', 'coordinateLength' => 32],
+        'ES384' => ['kty' => 'EC', 'hash' => 'sha384', 'crv' => 'P-384', 'coordinateLength' => 48],
+    ];
+
+    private const EC_CURVE_OIDS = [
+        'P-256' => '06082a8648ce3d030107',
+        'P-384' => '06052b81040022',
+    ];
+
     private SDKConfig $config;
 
     /**
@@ -48,8 +61,8 @@ final class Extractor
         $payload = $this->decodeJWTPart($parts[1]);
         $signature = $this->base64UrlDecode($parts[2]);
 
-        if (!isset($header['alg']) || $header['alg'] !== 'RS256') {
-            throw new TokenException('Unsupported algorithm. Only RS256 is supported.');
+        if (!isset($header['alg']) || !is_string($header['alg']) || !isset(self::ALGORITHMS[$header['alg']])) {
+            throw new TokenException('Unsupported algorithm.');
         }
 
         return [
@@ -81,7 +94,7 @@ final class Extractor
 
             $matchingKey = null;
             foreach ($jwkSet['keys'] as $key) {
-                if ($key['kid'] === $jwt['header']['kid']) {
+                if (($key['kid'] ?? null) === $jwt['header']['kid']) {
                     $matchingKey = $key;
                     break;
                 }
@@ -95,11 +108,13 @@ final class Extractor
                 continue;
             }
 
-            $publicKeyPEM = $this->convertJWKToPEM($matchingKey);
+            $algorithm = $jwt['header']['alg'];
+            $publicKeyPEM = $this->convertJWKToPEM($matchingKey, $algorithm);
             $signatureValid = $this->verifySignature(
                 $jwt['raw']['header'] . '.' . $jwt['raw']['payload'],
                 $jwt['signature'],
-                $publicKeyPEM
+                $publicKeyPEM,
+                $algorithm
             );
 
             if (!$signatureValid) {
@@ -170,30 +185,65 @@ final class Extractor
     /**
      * Verify JWT signature.
      */
-    private function verifySignature(string $signedData, string $signature, string $publicKeyPEM): bool
-    {
+    private function verifySignature(
+        string $signedData,
+        string $signature,
+        string $publicKeyPEM,
+        string $algorithm
+    ): bool {
         $publicKey = openssl_pkey_get_public($publicKeyPEM);
         if (!$publicKey) {
             throw new TokenException('Invalid public key');
         }
 
-        $result = openssl_verify(
-            $signedData,
-            $signature,
-            $publicKey,
-            OPENSSL_ALGO_SHA256
-        );
+        $spec = self::ALGORITHMS[$algorithm];
 
-        return $result === 1;
+        if ($spec['kty'] === 'EC') {
+            $signature = $this->ecdsaRawToDer($signature, $spec['coordinateLength']);
+            if ($signature === null) {
+                return false;
+            }
+        }
+
+        return openssl_verify($signedData, $signature, $publicKey, $spec['hash']) === 1;
+    }
+
+    /**
+     * Converts a JWS ECDSA signature (r || s) to the DER SEQUENCE openssl_verify expects.
+     */
+    private function ecdsaRawToDer(string $signature, int $coordinateLength): ?string
+    {
+        if (strlen($signature) !== 2 * $coordinateLength) {
+            return null;
+        }
+
+        $integers = '';
+        foreach (str_split($signature, $coordinateLength) as $coordinate) {
+            $coordinate = ltrim($coordinate, "\x00");
+            if ($coordinate === '' || ord($coordinate[0]) > 0x7F) {
+                $coordinate = "\x00" . $coordinate;
+            }
+            $integers .= "\x02" . $this->encodeLength(strlen($coordinate)) . $coordinate;
+        }
+
+        return "\x30" . $this->encodeLength(strlen($integers)) . $integers;
     }
 
     /**
      * Convert JWK to PEM format.
      */
-    private function convertJWKToPEM(array $jwk): string
+    private function convertJWKToPEM(array $jwk, string $algorithm): string
     {
-        if (!isset($jwk['kty']) || $jwk['kty'] !== 'RSA') {
-            throw new TokenException('Invalid key type. Only RSA is supported.');
+        $spec = self::ALGORITHMS[$algorithm];
+
+        if (!isset($jwk['kty']) || $jwk['kty'] !== $spec['kty']) {
+            throw new TokenException('Key type does not match the token algorithm.');
+        }
+        if (isset($jwk['alg']) && $jwk['alg'] !== $algorithm) {
+            throw new TokenException('Key algorithm does not match the token algorithm.');
+        }
+        if ($spec['kty'] === 'EC') {
+            return $this->convertECJWKToPEM($jwk, $spec);
         }
 
         $modulus = $this->base64UrlDecode($jwk['n']);
@@ -219,12 +269,37 @@ final class Extractor
             $algorithmIdentifier . $bitString
         );
 
+        return $this->derToPem($der);
+    }
+
+    private function convertECJWKToPEM(array $jwk, array $spec): string
+    {
+        if (($jwk['crv'] ?? null) !== $spec['crv'] || !isset($jwk['x'], $jwk['y'])) {
+            throw new TokenException('Invalid EC key for the token algorithm.');
+        }
+
+        $x = $this->base64UrlDecode($jwk['x']);
+        $y = $this->base64UrlDecode($jwk['y']);
+        if (strlen($x) !== $spec['coordinateLength'] || strlen($y) !== $spec['coordinateLength']) {
+            throw new TokenException('Invalid EC key coordinates.');
+        }
+
+        $algorithmIdentifier = pack('H*', '06072a8648ce3d0201' . self::EC_CURVE_OIDS[$spec['crv']]);
+        $algorithmIdentifier = "\x30" . $this->encodeLength(strlen($algorithmIdentifier)) . $algorithmIdentifier;
+        $point = "\x00\x04" . $x . $y;
+        $bitString = "\x03" . $this->encodeLength(strlen($point)) . $point;
+        $der = "\x30" . $this->encodeLength(strlen($algorithmIdentifier . $bitString)) . $algorithmIdentifier . $bitString;
+
+        return $this->derToPem($der);
+    }
+
+    private function derToPem(string $der): string
+    {
         return sprintf(
             "-----BEGIN PUBLIC KEY-----\n%s-----END PUBLIC KEY-----\n",
             chunk_split(base64_encode($der), 64, "\n")
         );
     }
-
 
     /**
      * Helper to encode the length in DER format.
