@@ -10,6 +10,20 @@ use Descope\SDK\Configuration\SDKConfig;
 
 final class Extractor
 {
+    private const ALGORITHMS = [
+        'RS256' => ['kty' => 'RSA', 'hash' => 'sha256'],
+        'RS384' => ['kty' => 'RSA', 'hash' => 'sha384'],
+        'RS512' => ['kty' => 'RSA', 'hash' => 'sha512'],
+        'PS256' => ['kty' => 'RSA', 'hash' => 'sha256', 'pss' => true],
+        'ES256' => ['kty' => 'EC', 'hash' => 'sha256', 'crv' => 'P-256', 'coordinateLength' => 32],
+        'ES384' => ['kty' => 'EC', 'hash' => 'sha384', 'crv' => 'P-384', 'coordinateLength' => 48],
+    ];
+
+    private const EC_CURVE_OIDS = [
+        'P-256' => '06082a8648ce3d030107',
+        'P-384' => '06052b81040022',
+    ];
+
     private SDKConfig $config;
 
     /**
@@ -48,8 +62,8 @@ final class Extractor
         $payload = $this->decodeJWTPart($parts[1]);
         $signature = $this->base64UrlDecode($parts[2]);
 
-        if (!isset($header['alg']) || $header['alg'] !== 'RS256') {
-            throw new TokenException('Unsupported algorithm. Only RS256 is supported.');
+        if (!isset($header['alg']) || !is_string($header['alg']) || !isset(self::ALGORITHMS[$header['alg']])) {
+            throw new TokenException('Unsupported algorithm.');
         }
 
         return [
@@ -81,7 +95,7 @@ final class Extractor
 
             $matchingKey = null;
             foreach ($jwkSet['keys'] as $key) {
-                if ($key['kid'] === $jwt['header']['kid']) {
+                if (($key['kid'] ?? null) === $jwt['header']['kid']) {
                     $matchingKey = $key;
                     break;
                 }
@@ -95,11 +109,13 @@ final class Extractor
                 continue;
             }
 
-            $publicKeyPEM = $this->convertJWKToPEM($matchingKey);
+            $algorithm = $jwt['header']['alg'];
+            $publicKeyPEM = $this->convertJWKToPEM($matchingKey, $algorithm);
             $signatureValid = $this->verifySignature(
                 $jwt['raw']['header'] . '.' . $jwt['raw']['payload'],
                 $jwt['signature'],
-                $publicKeyPEM
+                $publicKeyPEM,
+                $algorithm
             );
 
             if (!$signatureValid) {
@@ -170,30 +186,127 @@ final class Extractor
     /**
      * Verify JWT signature.
      */
-    private function verifySignature(string $signedData, string $signature, string $publicKeyPEM): bool
-    {
+    private function verifySignature(
+        string $signedData,
+        string $signature,
+        string $publicKeyPEM,
+        string $algorithm
+    ): bool {
         $publicKey = openssl_pkey_get_public($publicKeyPEM);
         if (!$publicKey) {
             throw new TokenException('Invalid public key');
         }
 
-        $result = openssl_verify(
-            $signedData,
-            $signature,
-            $publicKey,
-            OPENSSL_ALGO_SHA256
-        );
+        $spec = self::ALGORITHMS[$algorithm];
 
-        return $result === 1;
+        if (!empty($spec['pss'])) {
+            return $this->verifyPssSignature($signedData, $signature, $publicKey, $spec['hash']);
+        }
+
+        if ($spec['kty'] === 'EC') {
+            $signature = $this->ecdsaRawToDer($signature, $spec['coordinateLength']);
+            if ($signature === null) {
+                return false;
+            }
+        }
+
+        return openssl_verify($signedData, $signature, $publicKey, $spec['hash']) === 1;
+    }
+
+    /**
+     * RSASSA-PSS verification (RFC 8017 section 9.1.2) with salt length equal to the hash length, as JWA requires.
+     * PHP's openssl_verify has no PSS mode, so the padding is checked here on the raw RSA public operation.
+     */
+    private function verifyPssSignature(string $signedData, string $signature, $publicKey, string $hashAlgorithm): bool
+    {
+        $details = openssl_pkey_get_details($publicKey);
+        if (!isset($details['rsa']['n']) || strlen($signature) !== strlen($details['rsa']['n'])) {
+            return false;
+        }
+        if (!openssl_public_decrypt($signature, $decrypted, $publicKey, OPENSSL_NO_PADDING)) {
+            return false;
+        }
+
+        $modulus = $details['rsa']['n'];
+        $encodedMessageBits = (strlen($modulus) - 1) * 8 + (strlen(decbin(ord($modulus[0]))) - 1);
+        $encodedMessage = substr($decrypted, -(int) ceil($encodedMessageBits / 8));
+        $encodedMessageLength = strlen($encodedMessage);
+        $hashLength = strlen(hash($hashAlgorithm, '', true));
+        $saltLength = $hashLength;
+
+        if ($encodedMessageLength < $hashLength + $saltLength + 2 || $encodedMessage[$encodedMessageLength - 1] !== "\xbc") {
+            return false;
+        }
+
+        $maskedDataBlock = substr($encodedMessage, 0, $encodedMessageLength - $hashLength - 1);
+        $expectedHash = substr($encodedMessage, $encodedMessageLength - $hashLength - 1, $hashLength);
+        $unusedBits = 8 * $encodedMessageLength - $encodedMessageBits;
+        $topByteMask = chr((0xFF << (8 - $unusedBits)) & 0xFF);
+        if ((ord($maskedDataBlock[0]) & ord($topByteMask)) !== 0) {
+            return false;
+        }
+
+        $dataBlock = $maskedDataBlock ^ $this->mgf1($expectedHash, strlen($maskedDataBlock), $hashAlgorithm);
+        $dataBlock[0] = chr(ord($dataBlock[0]) & ~ord($topByteMask) & 0xFF);
+
+        $paddingLength = strlen($dataBlock) - $saltLength - 1;
+        if (substr($dataBlock, 0, $paddingLength) !== str_repeat("\x00", $paddingLength)
+            || $dataBlock[$paddingLength] !== "\x01") {
+            return false;
+        }
+
+        $salt = substr($dataBlock, -$saltLength);
+        $messageHash = hash($hashAlgorithm, $signedData, true);
+        $recomputedHash = hash($hashAlgorithm, str_repeat("\x00", 8) . $messageHash . $salt, true);
+
+        return hash_equals($expectedHash, $recomputedHash);
+    }
+
+    private function mgf1(string $seed, int $length, string $hashAlgorithm): string
+    {
+        $mask = '';
+        for ($counter = 0; strlen($mask) < $length; $counter++) {
+            $mask .= hash($hashAlgorithm, $seed . pack('N', $counter), true);
+        }
+        return substr($mask, 0, $length);
+    }
+
+    /**
+     * Converts a JWS ECDSA signature (r || s) to the DER SEQUENCE openssl_verify expects.
+     */
+    private function ecdsaRawToDer(string $signature, int $coordinateLength): ?string
+    {
+        if (strlen($signature) !== 2 * $coordinateLength) {
+            return null;
+        }
+
+        $integers = '';
+        foreach (str_split($signature, $coordinateLength) as $coordinate) {
+            $coordinate = ltrim($coordinate, "\x00");
+            if ($coordinate === '' || ord($coordinate[0]) > 0x7F) {
+                $coordinate = "\x00" . $coordinate;
+            }
+            $integers .= "\x02" . $this->encodeLength(strlen($coordinate)) . $coordinate;
+        }
+
+        return "\x30" . $this->encodeLength(strlen($integers)) . $integers;
     }
 
     /**
      * Convert JWK to PEM format.
      */
-    private function convertJWKToPEM(array $jwk): string
+    private function convertJWKToPEM(array $jwk, string $algorithm): string
     {
-        if (!isset($jwk['kty']) || $jwk['kty'] !== 'RSA') {
-            throw new TokenException('Invalid key type. Only RSA is supported.');
+        $spec = self::ALGORITHMS[$algorithm];
+
+        if (!isset($jwk['kty']) || $jwk['kty'] !== $spec['kty']) {
+            throw new TokenException('Key type does not match the token algorithm.');
+        }
+        if (isset($jwk['alg']) && $jwk['alg'] !== $algorithm) {
+            throw new TokenException('Key algorithm does not match the token algorithm.');
+        }
+        if ($spec['kty'] === 'EC') {
+            return $this->convertECJWKToPEM($jwk, $spec);
         }
 
         $modulus = $this->base64UrlDecode($jwk['n']);
@@ -225,6 +338,29 @@ final class Extractor
         );
     }
 
+    private function convertECJWKToPEM(array $jwk, array $spec): string
+    {
+        if (($jwk['crv'] ?? null) !== $spec['crv'] || !isset($jwk['x'], $jwk['y'])) {
+            throw new TokenException('Invalid EC key for the token algorithm.');
+        }
+
+        $x = $this->base64UrlDecode($jwk['x']);
+        $y = $this->base64UrlDecode($jwk['y']);
+        if (strlen($x) !== $spec['coordinateLength'] || strlen($y) !== $spec['coordinateLength']) {
+            throw new TokenException('Invalid EC key coordinates.');
+        }
+
+        $algorithmIdentifier = pack('H*', '06072a8648ce3d0201' . self::EC_CURVE_OIDS[$spec['crv']]);
+        $algorithmIdentifier = "\x30" . $this->encodeLength(strlen($algorithmIdentifier)) . $algorithmIdentifier;
+        $point = "\x00\x04" . $x . $y;
+        $bitString = "\x03" . $this->encodeLength(strlen($point)) . $point;
+        $der = "\x30" . $this->encodeLength(strlen($algorithmIdentifier . $bitString)) . $algorithmIdentifier . $bitString;
+
+        return sprintf(
+            "-----BEGIN PUBLIC KEY-----\n%s-----END PUBLIC KEY-----\n",
+            chunk_split(base64_encode($der), 64, "\n")
+        );
+    }
 
     /**
      * Helper to encode the length in DER format.
