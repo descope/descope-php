@@ -40,25 +40,15 @@ final class SigningAlgorithmsTest extends TestCase
         return ['ES256' => ['ES256', 'P-256'], 'ES384' => ['ES384', 'P-384']];
     }
 
-    public function testPs256ValidatesAgainstRsaKey()
+    public function testPs256TokenIsRejectedAsUnsupportedAlgorithm()
     {
         $rsaKey = $this->rsaKey();
-        $token = $this->tokenSignedWithRsa($rsaKey, 'PS256', 'rsa-key');
-
-        $claims = $this->extractorFor([$this->rsaJwk($rsaKey, 'rsa-key')])->getClaims($token);
-
-        $this->assertSame('user-1', $claims['sub']);
-    }
-
-    public function testPs256TamperedPayloadIsRejected()
-    {
-        $rsaKey = $this->rsaKey();
-        [$header, , $signature] = explode('.', $this->tokenSignedWithRsa($rsaKey, 'PS256', 'rsa-key'));
-        $tamperedPayload = $this->base64UrlEncode(json_encode($this->claims(['sub' => 'attacker'])));
+        $signingInput = $this->signingInput('PS256', 'rsa-key');
+        $token = $signingInput . '.' . $this->base64UrlEncode($this->opensslSign($signingInput, $rsaKey, 'sha256'));
 
         $this->expectException(TokenException::class);
-        $this->expectExceptionMessage('Invalid signature');
-        $this->extractorFor([$this->rsaJwk($rsaKey, 'rsa-key')])->getClaims("$header.$tamperedPayload.$signature");
+        $this->expectExceptionMessage('Unsupported algorithm.');
+        $this->extractorFor([$this->rsaJwk($rsaKey, 'rsa-key')])->getClaims($token);
     }
 
     public function testEs256TokenIsRejectedForRsaKeyWithSameKid()
@@ -128,10 +118,8 @@ final class SigningAlgorithmsTest extends TestCase
     private function tokenSignedWithRsa($rsaKey, string $algorithm, string $kid): string
     {
         $signingInput = $this->signingInput($algorithm, $kid);
-        $hash = ['RS256' => 'sha256', 'RS384' => 'sha384', 'PS256' => 'sha256'][$algorithm];
-        $signature = $algorithm === 'PS256'
-            ? $this->pssSign($signingInput, $rsaKey, $hash)
-            : $this->opensslSign($signingInput, $rsaKey, $hash);
+        $hash = ['RS256' => 'sha256', 'RS384' => 'sha384'][$algorithm];
+        $signature = $this->opensslSign($signingInput, $rsaKey, $hash);
 
         return $signingInput . '.' . $this->base64UrlEncode($signature);
     }
@@ -162,33 +150,6 @@ final class SigningAlgorithmsTest extends TestCase
             $offset += 2 + $length;
         }
         return $raw;
-    }
-
-    private function pssSign(string $data, $privateKey, string $hash): string
-    {
-        $modulus = openssl_pkey_get_details($privateKey)['rsa']['n'];
-        $encodedMessageBits = (strlen($modulus) - 1) * 8 + strlen(decbin(ord($modulus[0]))) - 1;
-        $encodedMessageLength = (int) ceil($encodedMessageBits / 8);
-        $hashLength = strlen(hash($hash, '', true));
-        $salt = random_bytes($hashLength);
-        $messageHash = hash($hash, str_repeat("\x00", 8) . hash($hash, $data, true) . $salt, true);
-        $padding = str_repeat("\x00", $encodedMessageLength - 2 * $hashLength - 2) . "\x01";
-        $dataBlock = $padding . $salt;
-        $mask = '';
-        for ($counter = 0; strlen($mask) < strlen($dataBlock); $counter++) {
-            $mask .= hash($hash, $messageHash . pack('N', $counter), true);
-        }
-        $maskedDataBlock = $dataBlock ^ substr($mask, 0, strlen($dataBlock));
-        $unusedBits = 8 * $encodedMessageLength - $encodedMessageBits;
-        $maskedDataBlock[0] = chr(ord($maskedDataBlock[0]) & (0xFF >> $unusedBits));
-        $encodedMessage = $maskedDataBlock . $messageHash . "\xbc";
-        openssl_private_encrypt(
-            str_pad($encodedMessage, strlen($modulus), "\x00", STR_PAD_LEFT),
-            $signature,
-            $privateKey,
-            OPENSSL_NO_PADDING
-        );
-        return $signature;
     }
 
     private function rsaKey()

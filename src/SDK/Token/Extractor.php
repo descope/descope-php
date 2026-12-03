@@ -14,7 +14,6 @@ final class Extractor
         'RS256' => ['kty' => 'RSA', 'hash' => 'sha256'],
         'RS384' => ['kty' => 'RSA', 'hash' => 'sha384'],
         'RS512' => ['kty' => 'RSA', 'hash' => 'sha512'],
-        'PS256' => ['kty' => 'RSA', 'hash' => 'sha256', 'pss' => true],
         'ES256' => ['kty' => 'EC', 'hash' => 'sha256', 'crv' => 'P-256', 'coordinateLength' => 32],
         'ES384' => ['kty' => 'EC', 'hash' => 'sha384', 'crv' => 'P-384', 'coordinateLength' => 48],
     ];
@@ -199,10 +198,6 @@ final class Extractor
 
         $spec = self::ALGORITHMS[$algorithm];
 
-        if (!empty($spec['pss'])) {
-            return $this->verifyPssSignature($signedData, $signature, $publicKey, $spec['hash']);
-        }
-
         if ($spec['kty'] === 'EC') {
             $signature = $this->ecdsaRawToDer($signature, $spec['coordinateLength']);
             if ($signature === null) {
@@ -211,64 +206,6 @@ final class Extractor
         }
 
         return openssl_verify($signedData, $signature, $publicKey, $spec['hash']) === 1;
-    }
-
-    /**
-     * RSASSA-PSS verification (RFC 8017 section 9.1.2) with salt length equal to the hash length, as JWA requires.
-     * PHP's openssl_verify has no PSS mode, so the padding is checked here on the raw RSA public operation.
-     */
-    private function verifyPssSignature(string $signedData, string $signature, $publicKey, string $hashAlgorithm): bool
-    {
-        $details = openssl_pkey_get_details($publicKey);
-        if (!isset($details['rsa']['n']) || strlen($signature) !== strlen($details['rsa']['n'])) {
-            return false;
-        }
-        if (!openssl_public_decrypt($signature, $decrypted, $publicKey, OPENSSL_NO_PADDING)) {
-            return false;
-        }
-
-        $modulus = $details['rsa']['n'];
-        $encodedMessageBits = (strlen($modulus) - 1) * 8 + (strlen(decbin(ord($modulus[0]))) - 1);
-        $encodedMessage = substr($decrypted, -(int) ceil($encodedMessageBits / 8));
-        $encodedMessageLength = strlen($encodedMessage);
-        $hashLength = strlen(hash($hashAlgorithm, '', true));
-        $saltLength = $hashLength;
-
-        if ($encodedMessageLength < $hashLength + $saltLength + 2 || $encodedMessage[$encodedMessageLength - 1] !== "\xbc") {
-            return false;
-        }
-
-        $maskedDataBlock = substr($encodedMessage, 0, $encodedMessageLength - $hashLength - 1);
-        $expectedHash = substr($encodedMessage, $encodedMessageLength - $hashLength - 1, $hashLength);
-        $unusedBits = 8 * $encodedMessageLength - $encodedMessageBits;
-        $topByteMask = chr((0xFF << (8 - $unusedBits)) & 0xFF);
-        if ((ord($maskedDataBlock[0]) & ord($topByteMask)) !== 0) {
-            return false;
-        }
-
-        $dataBlock = $maskedDataBlock ^ $this->mgf1($expectedHash, strlen($maskedDataBlock), $hashAlgorithm);
-        $dataBlock[0] = chr(ord($dataBlock[0]) & ~ord($topByteMask) & 0xFF);
-
-        $paddingLength = strlen($dataBlock) - $saltLength - 1;
-        if (substr($dataBlock, 0, $paddingLength) !== str_repeat("\x00", $paddingLength)
-            || $dataBlock[$paddingLength] !== "\x01") {
-            return false;
-        }
-
-        $salt = substr($dataBlock, -$saltLength);
-        $messageHash = hash($hashAlgorithm, $signedData, true);
-        $recomputedHash = hash($hashAlgorithm, str_repeat("\x00", 8) . $messageHash . $salt, true);
-
-        return hash_equals($expectedHash, $recomputedHash);
-    }
-
-    private function mgf1(string $seed, int $length, string $hashAlgorithm): string
-    {
-        $mask = '';
-        for ($counter = 0; strlen($mask) < $length; $counter++) {
-            $mask .= hash($hashAlgorithm, $seed . pack('N', $counter), true);
-        }
-        return substr($mask, 0, $length);
     }
 
     /**
