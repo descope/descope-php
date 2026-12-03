@@ -37,6 +37,23 @@ final class SigningAlgorithmsTest extends TestCase
         return ['ES256' => ['ES256', 'P-256'], 'ES384' => ['ES384', 'P-384']];
     }
 
+    /**
+     * @dataProvider rsaAlgorithmsProvider
+     */
+    public function testRsaTokenValidatesAgainstRsaJwkWithMatchingAlg(string $algorithm)
+    {
+        $rsaKey = $this->privateKey();
+        $token = $this->tokenSignedWithRsa($rsaKey, $algorithm, 'rsa-key');
+        $jwk = $this->jwkFromPrivateKey($rsaKey, 'rsa-key') + ['alg' => $algorithm];
+
+        $this->assertSame('user-1', $this->extractorFor([$jwk])->getClaims($token)['sub']);
+    }
+
+    public static function rsaAlgorithmsProvider(): array
+    {
+        return ['RS384' => ['RS384'], 'RS512' => ['RS512']];
+    }
+
     public function testEs256TokenIsRejectedForRsaKeyWithSameKid()
     {
         $ecKey = $this->ecKey('P-256');
@@ -169,7 +186,7 @@ final class SigningAlgorithmsTest extends TestCase
     private function tokenSignedWithRsa($rsaKey, string $algorithm, string $kid): string
     {
         $signingInput = $this->signingInput($algorithm, $kid);
-        $hash = ['RS256' => 'sha256', 'RS384' => 'sha384'][$algorithm];
+        $hash = ['RS256' => 'sha256', 'RS384' => 'sha384', 'RS512' => 'sha512'][$algorithm];
         $signature = $this->opensslSign($signingInput, $rsaKey, $hash);
 
         return $signingInput . '.' . $this->base64UrlEncode($signature);
