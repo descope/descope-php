@@ -344,7 +344,7 @@ print_r($response);
 
 > Token validation requires the `iss` claim to belong to the configured project. Both the project issuer (`https://api.descope.com/{projectId}`) and the app-scoped issuer used by federated OIDC applications (`https://api.descope.com/{projectId}/{appId}`) are accepted.
 
-> Session token signatures are validated with RS256, RS384, RS512, ES256 and ES384. PS256 is not supported.
+> Session token signatures are validated with RS256, RS384, RS512, ES256, ES384 and ES512, using the algorithm of the project key that matches the token `kid`. The token `alg` header must equal that key's `alg`. PS256 is not supported.
 
 ### User Management Functions
 
