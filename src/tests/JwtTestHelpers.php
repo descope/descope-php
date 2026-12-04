@@ -37,20 +37,21 @@ trait JwtTestHelpers
         return new Extractor(new SDKConfig(['projectId' => 'test_project_id'], $cache));
     }
 
-    private function privateKey()
+    private function privateKey(int $bits = 1024)
     {
         return openssl_pkey_new([
-            'private_key_bits' => 1024,
+            'private_key_bits' => $bits,
             'private_key_type' => OPENSSL_KEYTYPE_RSA
         ]);
     }
 
-    private function jwkFromPrivateKey($privateKey, string $kid = 'legit-key'): array
+    private function jwkFromPrivateKey($privateKey, string $kid = 'legit-key', string $alg = 'RS256'): array
     {
         $details = openssl_pkey_get_details($privateKey);
         return [
             'kid' => $kid,
             'kty' => 'RSA',
+            'alg' => $alg,
             'n' => $this->base64UrlEncode($details['rsa']['n']),
             'e' => $this->base64UrlEncode($details['rsa']['e'])
         ];

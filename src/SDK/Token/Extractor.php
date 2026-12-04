@@ -16,11 +16,13 @@ final class Extractor
         'RS512' => ['kty' => 'RSA', 'hash' => 'sha512'],
         'ES256' => ['kty' => 'EC', 'hash' => 'sha256', 'crv' => 'P-256', 'coordinateLength' => 32],
         'ES384' => ['kty' => 'EC', 'hash' => 'sha384', 'crv' => 'P-384', 'coordinateLength' => 48],
+        'ES512' => ['kty' => 'EC', 'hash' => 'sha512', 'crv' => 'P-521', 'coordinateLength' => 66],
     ];
 
     private const EC_CURVE_OIDS = [
         'P-256' => '06082a8648ce3d030107',
         'P-384' => '06052b81040022',
+        'P-521' => '06052b81040023',
     ];
 
     private SDKConfig $config;
@@ -239,7 +241,8 @@ final class Extractor
         if (!isset($jwk['kty']) || $jwk['kty'] !== $spec['kty']) {
             throw new TokenException('Key type does not match the token algorithm.');
         }
-        if (isset($jwk['alg']) && $jwk['alg'] !== $algorithm) {
+        // The JWK must name the algorithm so the token header alone never chooses it.
+        if (($jwk['alg'] ?? null) !== $algorithm) {
             throw new TokenException('Key algorithm does not match the token algorithm.');
         }
         if ($spec['kty'] === 'EC') {
