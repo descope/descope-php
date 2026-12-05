@@ -43,13 +43,9 @@ jobs:
         persist-credentials: false
 
     - name: Install dependencies
-      uses: docker://composer:2@sha256:5b2137f112f939a92788ceb5e55f54859d9dbf467a44037cf7760bdda949f365
-      with:
-        args: install --no-progress
+      run: docker run --rm -v "$PWD:/app" -w /app composer:2@sha256:5b2137f112f939a92788ceb5e55f54859d9dbf467a44037cf7760bdda949f365 install --no-progress
 
     - name: Run tests
-      uses: docker://php:8.4-cli-trixie@sha256:150f2510d8d74a01a9dffa2fcaf1ec59050b9b8d6cf5c29ffa32b668f4fa0f01
-      with:
-        entrypoint: sh
-        args: >-
-          -c "php -r 'exit(OPENSSL_VERSION_NUMBER >= 0x30500000 ? 0 : 1);' && vendor/bin/phpunit --configuration phpunit.xml"
+      run: >-
+        docker run --rm -v "$PWD:/app" -w /app php:8.4-cli-trixie@sha256:150f2510d8d74a01a9dffa2fcaf1ec59050b9b8d6cf5c29ffa32b668f4fa0f01
+        sh -c "php -r 'exit(OPENSSL_VERSION_NUMBER >= 0x30500000 ? 0 : 1);' && vendor/bin/phpunit --configuration phpunit.xml"
