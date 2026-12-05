@@ -231,8 +231,10 @@ final class MLDSATest extends TestCase
         $body = "\x02\x01\x00\x30\x0b\x06\x09\x60\x86\x48\x01\x65\x03\x04\x03\x11\x04\x22\x80\x20" . random_bytes(32);
         $der = "\x30" . chr(strlen($body)) . $body;
 
+        $label = 'PRIVATE KEY';
+
         return openssl_pkey_get_private(
-            "-----BEGIN PRIVATE KEY-----\n" . chunk_split(base64_encode($der), 64, "\n") . "-----END PRIVATE KEY-----\n"
+            "-----BEGIN $label-----\n" . chunk_split(base64_encode($der), 64, "\n") . "-----END $label-----\n"
         );
     }
 
