@@ -17,6 +17,7 @@ final class Extractor
         'ES256' => ['kty' => 'EC', 'hash' => 'sha256', 'crv' => 'P-256', 'coordinateLength' => 32],
         'ES384' => ['kty' => 'EC', 'hash' => 'sha384', 'crv' => 'P-384', 'coordinateLength' => 48],
         'ES512' => ['kty' => 'EC', 'hash' => 'sha512', 'crv' => 'P-521', 'coordinateLength' => 66],
+        MLDSA::ALGORITHM => ['kty' => 'AKP'],
     ];
 
     private const EC_CURVE_OIDS = [
@@ -111,13 +112,13 @@ final class Extractor
             }
 
             $algorithm = $jwt['header']['alg'];
-            $publicKeyPEM = $this->convertJWKToPEM($matchingKey, $algorithm);
-            $signatureValid = $this->verifySignature(
-                $jwt['raw']['header'] . '.' . $jwt['raw']['payload'],
-                $jwt['signature'],
-                $publicKeyPEM,
-                $algorithm
-            );
+            $signedData = $jwt['raw']['header'] . '.' . $jwt['raw']['payload'];
+            if ($algorithm === MLDSA::ALGORITHM) {
+                $signatureValid = $this->verifyMLDSASignature($signedData, $jwt['signature'], $matchingKey);
+            } else {
+                $publicKeyPEM = $this->convertJWKToPEM($matchingKey, $algorithm);
+                $signatureValid = $this->verifySignature($signedData, $jwt['signature'], $publicKeyPEM, $algorithm);
+            }
 
             if (!$signatureValid) {
                 throw new TokenException('Invalid signature');
@@ -208,6 +209,25 @@ final class Extractor
         }
 
         return openssl_verify($signedData, $signature, $publicKey, $spec['hash']) === 1;
+    }
+
+    /**
+     * Verify an ML-DSA-44 JWT signature. The JWK must be an ML-DSA-44 key (kty AKP, alg ML-DSA-44).
+     */
+    private function verifyMLDSASignature(string $signedData, string $signature, array $jwk): bool
+    {
+        if (($jwk['kty'] ?? null) !== 'AKP') {
+            throw new TokenException('Key type does not match the token algorithm.');
+        }
+        if (($jwk['alg'] ?? null) !== MLDSA::ALGORITHM) {
+            throw new TokenException('Key algorithm does not match the token algorithm.');
+        }
+        $publicKey = MLDSA::publicKey($jwk);
+        if ($publicKey === null) {
+            throw new TokenException('Invalid ML-DSA-44 key, or this runtime cannot verify ML-DSA-44.');
+        }
+
+        return openssl_verify($signedData, $signature, $publicKey, 0) === 1;
     }
 
     /**

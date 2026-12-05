@@ -74,7 +74,8 @@ class DescopeSDK
             $config['baseUrl'] ?? null,
             $requestTimeout,
             $httpClient,
-            $config['authManagementKey'] ?? ''
+            $config['authManagementKey'] ?? '',
+            [$this->config, 'holdsMLDSAKey']
         );
         // If OPTIONAL management key was provided in $config
         if (!empty($config['managementKey'])) {

@@ -49,7 +49,7 @@ final class StaticStateIsolationTest extends TestCase
 
         $this->assertCount(1, $containerA);
         $requestedUri = (string) $containerA[0]['request']->getUri();
-        $this->assertSame('https://api.descope.com/v2/keys/projectA', $requestedUri);
+        $this->assertSame('https://api.descope.com/v3/keys/projectA', $requestedUri);
         $this->assertStringNotContainsString('attacker.example.com', $requestedUri);
     }
 

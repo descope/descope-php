@@ -11,6 +11,7 @@ The Descope SDK for PHP provides convenient access to Descope authentication. Yo
 ### Requirements
 
 - [PHP 7.3+](https://www.php.net/)
+- ML-DSA-44 session tokens need PHP 8.4+ linked against OpenSSL 3.5+ (see [Session Management](#session-management))
 
 ### Installation
 
@@ -344,7 +345,9 @@ print_r($response);
 
 > Token validation requires the `iss` claim to belong to the configured project. Both the project issuer (`https://api.descope.com/{projectId}`) and the app-scoped issuer used by federated OIDC applications (`https://api.descope.com/{projectId}/{appId}`) are accepted.
 
-> Session token signatures are validated with RS256, RS384, RS512, ES256, ES384 and ES512, using the algorithm of the project key that matches the token `kid`. The token `alg` header must equal that key's `alg`. PS256 is not supported.
+> Session token signatures are validated with RS256, RS384, RS512, ES256, ES384, ES512 and ML-DSA-44, using the algorithm of the project key that matches the token `kid`. The token `alg` header must equal that key's `alg`. PS256 is not supported.
+
+> ML-DSA-44 (post-quantum) verification uses PHP's OpenSSL extension and needs PHP 8.4+ linked against OpenSSL 3.5+. The SDK asks Descope for ML-DSA-44 session tokens (with the `x-descope-protocol-version: 2` header) only when the project serves an ML-DSA-44 key and the runtime can verify it. On older runtimes the SDK keeps using classical session tokens, with no errors.
 
 ### User Management Functions
 

@@ -4,6 +4,7 @@
         <testsuite name="DescopeSDK Test Suite">
             <file>src/tests/DescopeSDKTest.php</file>
             <file>src/tests/SigningAlgorithmsTest.php</file>
+            <file>src/tests/MLDSATest.php</file>
             <file>src/tests/InMemoryCacheTest.php</file>
             <file>src/tests/SDKConfigCacheTest.php</file>
             <file>src/tests/APIExceptionMappingTest.php</file>
