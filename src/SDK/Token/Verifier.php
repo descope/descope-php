@@ -50,6 +50,13 @@ final class Verifier
                 throw new TokenException('Token has expired');
             }
 
+            // Only session tokens are accepted, refresh and device tokens are rejected
+            $isSession = ($validatedToken['drn'] ?? null) === 'DS'
+                || ($validatedToken['token_type'] ?? null) === 'access_token';
+            if (!$isSession) {
+                throw new TokenException('Token is not a session token');
+            }
+
             // Verify audience if provided
             if ($audience !== null) {
                 if (!isset($validatedToken['aud'])) {
