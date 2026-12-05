@@ -359,7 +359,7 @@ final class SDKConfigCacheTest extends TestCase
 
         $this->assertSame(['keys' => [['kid' => 'trusted-key']]], $trustedConfig->getJWKSets());
         $this->assertCount(1, $requests);
-        $this->assertSame('https://api.descope.com/v2/keys/shared-project', (string) $requests[0]['request']->getUri());
+        $this->assertSame('https://api.descope.com/v3/keys/shared-project', (string) $requests[0]['request']->getUri());
     }
 
     private function jwksFixture(array $responses): array

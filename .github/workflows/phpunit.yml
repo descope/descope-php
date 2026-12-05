@@ -29,3 +29,23 @@ jobs:
 
     - name: Run tests
       run: vendor/bin/phpunit --configuration phpunit.xml
+
+  # ML-DSA-44 verification needs PHP 8.4+ linked against OpenSSL 3.5+, which setup-php on ubuntu-latest doesn't provide.
+  test-mldsa:
+    name: test (8.4, OpenSSL 3.5)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Install dependencies
+      run: docker run --rm -v "$PWD:/app" -w /app composer:2@sha256:5b2137f112f939a92788ceb5e55f54859d9dbf467a44037cf7760bdda949f365 install --no-progress
+
+    - name: Run tests
+      run: >-
+        docker run --rm -v "$PWD:/app" -w /app php:8.4-cli-trixie@sha256:150f2510d8d74a01a9dffa2fcaf1ec59050b9b8d6cf5c29ffa32b668f4fa0f01
+        sh -c "php -r 'exit(OPENSSL_VERSION_NUMBER >= 0x30500000 ? 0 : 1);' && vendor/bin/phpunit --configuration phpunit.xml"

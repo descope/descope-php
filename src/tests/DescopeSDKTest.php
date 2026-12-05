@@ -126,7 +126,7 @@ final class DescopeSDKTest extends TestCase
         }
 
         $this->assertCount(1, $trustedRequests);
-        $this->assertSame('https://api.descope.com/v2/keys/shared-project', (string) $trustedRequests[0]['request']->getUri());
+        $this->assertSame('https://api.descope.com/v3/keys/shared-project', (string) $trustedRequests[0]['request']->getUri());
     }
 
     /**

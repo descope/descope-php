@@ -11,6 +11,7 @@ use Descope\SDK\API;
 use Descope\SDK\Cache\CacheInterface;
 use Descope\SDK\Cache\APCuCache;
 use Descope\SDK\Cache\InMemoryCache;
+use Descope\SDK\Token\MLDSA;
 
 final class SDKConfig
 {
@@ -109,25 +110,61 @@ final class SDKConfig
     }
 
     /**
-     * Fetch the JWK KeySet from the Descope API.
+     * Whether the cached key set holds an ML-DSA-44 key this runtime can verify. The SDK then
+     * asks for ML-DSA session tokens with the x-descope-protocol-version header.
+     */
+    public function holdsMLDSAKey(): bool
+    {
+        $entry = $this->cache->get($this->getCacheKey());
+        foreach (is_array($entry) && is_array($entry['keys'] ?? null) ? $entry['keys'] : [] as $key) {
+            if (is_array($key) && MLDSA::publicKey($key) !== null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Fetch the JWK KeySet from the Descope API. The v3 route also serves ML-DSA-44 keys; v2 is
+     * used when v3 answers 404 or with something that isn't a key set (an edge without the route).
      */
     private function fetchJWKSets(): array
     {
+        $projectPath = rawurlencode($this->projectId);
+        $jwkSets = $this->requestKeys('/v3/keys/' . $projectPath, true)
+            ?? $this->requestKeys('/v2/keys/' . $projectPath, false);
+        if (empty($jwkSets['keys'])) {
+            throw new \Exception('Invalid JWK response');
+        }
+
+        return $jwkSets;
+    }
+
+    /**
+     * Returns the key set at $path, or null if $fallback is allowed and the route doesn't serve one.
+     */
+    private function requestKeys(string $path, bool $fallback): ?array
+    {
         try {
-            $url = rtrim($this->baseUrl, '/') . '/v2/keys/' . rawurlencode($this->projectId);
-            $response = $this->client->request('GET', $url, [
+            $response = $this->client->request('GET', rtrim($this->baseUrl, '/') . $path, [
                 'headers' => $this->getSDKHeaders()
             ]);
-            $jwkSets = json_decode($response->getBody(), true);
-
-            if (empty($jwkSets['keys']) || !is_array($jwkSets['keys'])) {
-                throw new \Exception('Invalid JWK response');
-            }
-
-            return $jwkSets;
         } catch (RequestException $e) {
+            if ($fallback && $e->getResponse() !== null && $e->getResponse()->getStatusCode() === 404) {
+                return null;
+            }
             throw new \Exception('Failed to fetch JWK KeySet: ' . $e->getMessage());
         }
+
+        $jwkSets = json_decode((string) $response->getBody(), true);
+        if (!is_array($jwkSets) || !is_array($jwkSets['keys'] ?? null)) {
+            if ($fallback) {
+                return null;
+            }
+            throw new \Exception('Invalid JWK response');
+        }
+
+        return $jwkSets;
     }
 
     /**

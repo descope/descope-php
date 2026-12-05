@@ -30,6 +30,7 @@ class API
     private $authManagementKey;
     private $baseUrl;
     private $debug;
+    private $sendProtocolVersion;
 
     /** @var int[] Delays between retries in microseconds: 100ms, 5s, 5s */
     protected $retryDelaysUs = [100000, 5000000, 5000000];
@@ -47,6 +48,8 @@ class API
      * @param string|null          $authManagementKey Management key sent with every authentication request so that
      *                                             methods whose public access has been disabled can still be used.
      *                                             Never sent on management requests.
+     * @param callable|null        $sendProtocolVersion Returns true while the SDK can verify ML-DSA-44 session
+     *                                             tokens; requests then send x-descope-protocol-version: 2.
      */
     public function __construct(
         string $projectId,
@@ -55,7 +58,8 @@ class API
         ?string $baseUrl = null,
         ?float $requestTimeout = null,
         ?ClientInterface $httpClient = null,
-        ?string $authManagementKey = null
+        ?string $authManagementKey = null,
+        ?callable $sendProtocolVersion = null
     ) {
         $clientOptions = [
             'timeout' => $requestTimeout ?? self::DEFAULT_REQUEST_TIMEOUT_SECONDS,
@@ -84,6 +88,7 @@ class API
         $this->managementKey = $managementKey ?? '';
         $this->authManagementKey = $authManagementKey ?? '';
         $this->baseUrl = EndpointsV1::resolveBaseUrl($projectId, $baseUrl);
+        $this->sendProtocolVersion = $sendProtocolVersion;
 
         // Set debug flag from parameter, environment variable, or default to false
         if ($debug !== null) {
@@ -429,6 +434,9 @@ class API
         ];
 
         $headers['Authorization'] = "Bearer $authToken";
+        if ($this->sendProtocolVersion !== null && ($this->sendProtocolVersion)()) {
+            $headers['x-descope-protocol-version'] = '2';
+        }
 
         return $headers;
     }
