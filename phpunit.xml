@@ -18,6 +18,7 @@
             <file>src/tests/Management/UserSearchMockTest.php</file>
             <file>src/tests/Management/SSOSettingsMockTest.php</file>
             <file>src/tests/Management/UserPasswordEndpointsTest.php</file>
+            <file>src/tests/Management/TypedTenantListsMockTest.php</file>
             <file>src/tests/Auth/AuthParityTest.php</file>
         </testsuite>
     </testsuites>
