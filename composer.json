@@ -29,6 +29,11 @@
       "Descope\\SDK\\": "src/SDK/"
     }
   },
+  "autoload-dev": {
+    "psr-4": {
+      "Descope\\Tests\\": "src/tests/"
+    }
+  },
   "config": {
     "platform": {
       "php": "7.3.0"

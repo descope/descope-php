@@ -8,7 +8,6 @@ use Descope\SDK\API;
 use Descope\SDK\Auth\Password;
 use Descope\SDK\Auth\SSO;
 use Descope\SDK\Management\Management;
-use Descope\SDK\Cache\CacheInterface;
 use Descope\SDK\Cache\InMemoryCache;
 use Descope\SDK\Configuration\SDKConfig;
 use Descope\SDK\Exception\TokenException;
@@ -25,6 +24,8 @@ use GuzzleHttp\Psr7\Response;
 
 final class DescopeSDKTest extends TestCase
 {
+    use JwtTestHelpers;
+
     private $config;
     private $sdk;
 
@@ -125,7 +126,7 @@ final class DescopeSDKTest extends TestCase
         }
 
         $this->assertCount(1, $trustedRequests);
-        $this->assertSame('https://api.descope.com/v2/keys/shared-project', (string) $trustedRequests[0]['request']->getUri());
+        $this->assertSame('https://api.descope.com/v3/keys/shared-project', (string) $trustedRequests[0]['request']->getUri());
     }
 
     /**
@@ -435,55 +436,6 @@ final class DescopeSDKTest extends TestCase
 
     private function extractorWithTestKey($privateKey): Extractor
     {
-        $key = $this->jwkFromPrivateKey($privateKey);
-        $cache = new class($key) implements CacheInterface {
-            private $key;
-
-            public function __construct(array $key)
-            {
-                $this->key = $key;
-            }
-
-            public function get(string $key)
-            {
-                return ['keys' => [$this->key], 'fetchedAt' => time()];
-            }
-
-            public function set(string $key, $value, int $ttl = 3600): bool
-            {
-                return true;
-            }
-
-            public function delete(string $key): bool
-            {
-                return true;
-            }
-        };
-
-        return new Extractor(new SDKConfig(['projectId' => 'test_project_id'], $cache));
-    }
-
-    private function privateKey()
-    {
-        return openssl_pkey_new([
-            'private_key_bits' => 1024,
-            'private_key_type' => OPENSSL_KEYTYPE_RSA
-        ]);
-    }
-
-    private function jwkFromPrivateKey($privateKey, string $kid = 'legit-key'): array
-    {
-        $details = openssl_pkey_get_details($privateKey);
-        return [
-            'kid' => $kid,
-            'kty' => 'RSA',
-            'n' => $this->base64UrlEncode($details['rsa']['n']),
-            'e' => $this->base64UrlEncode($details['rsa']['e'])
-        ];
-    }
-
-    private function base64UrlEncode(string $value): string
-    {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+        return $this->extractorFor([$this->jwkFromPrivateKey($privateKey)]);
     }
 }
