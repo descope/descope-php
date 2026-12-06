@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.5](https://github.com/descope/descope-php/compare/v0.7.4...v0.7.5) (2026-12-06)
+
+
+### Features
+
+* **auth:** verify ML-DSA-44 session tokens ([#158](https://github.com/descope/descope-php/issues/158)) ([b59ea55](https://github.com/descope/descope-php/commit/b59ea55107ff76cbfd3f276e840027f0c3bf5f83))
+
+
+### Bug Fixes
+
+* **auth:** accept only session tokens in session verification ([#153](https://github.com/descope/descope-php/issues/153)) ([c90b77f](https://github.com/descope/descope-php/commit/c90b77f0d4eb1d0d2d8979e1ec837762f89190e4))
+* **auth:** verify session tokens with the JWK's alg ([#156](https://github.com/descope/descope-php/issues/156)) ([ccd020f](https://github.com/descope/descope-php/commit/ccd020febac212b5f5e636a364675136a3efa339))
+
 ## [0.7.4](https://github.com/descope/descope-php/compare/v0.7.3...v0.7.4) (2026-12-03)
 
 
