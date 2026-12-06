@@ -247,7 +247,7 @@ final class MLDSATest extends TestCase
 
     private function signingInput(string $algorithm, string $kid): string
     {
-        $claims = ['sub' => 'user-1', 'iss' => 'https://api.descope.com/' . self::PROJECT_ID, 'exp' => time() + 300];
+        $claims = ['sub' => 'user-1', 'iss' => 'https://api.descope.com/' . self::PROJECT_ID, 'exp' => time() + 300, 'drn' => 'DS'];
 
         return $this->base64UrlEncode(json_encode(['alg' => $algorithm, 'kid' => $kid, 'typ' => 'JWT'])) . '.' .
             $this->base64UrlEncode(json_encode($claims));
