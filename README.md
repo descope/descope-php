@@ -337,7 +337,7 @@ print_r($response);
 
 ---
 
-6. `DescopeSDK->getClaims($sessionToken)` - will validate the JWT signature, expiry and issuer, and return all of the verified claims in an array format.
+6. `DescopeSDK->getClaims($sessionToken)` - will validate the JWT signature, expiry and issuer, and return all of the verified claims in an array format. It does not check the token kind (session or refresh), so use `verify()` to authorize a session.
 7. `DescopeSDK->getUserDetails($refreshToken)` - will return all of the user information (email, phone, verification status, etc.) using a provided refresh token.
 8. `DescopeSDK->selectTenant($tenantId, $refreshToken)` - will return a new set of tokens scoped to the selected tenant.
 9. `DescopeSDK->exchangeAccessKey($accessKey, $loginOptions)` - will exchange an access key for a session JWT.

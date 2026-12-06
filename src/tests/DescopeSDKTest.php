@@ -202,6 +202,7 @@ final class DescopeSDKTest extends TestCase
                 'sub' => 'user-1',
                 'iss' => 'https://api.descope.com/test_project_id/AP2abc123',
                 'aud' => ['client-a'],
+                'drn' => 'DS',
                 'exp' => time() + 300,
             ],
             $privateKey
@@ -254,6 +255,38 @@ final class DescopeSDKTest extends TestCase
         $sdk = $this->sdkWithResponses($privateKey, $refreshed);
 
         $this->assertSame($refreshed, $sdk->verifyAndRefreshSession($valid, 'refresh-token', 'client-a'));
+    }
+
+    public function testVerifyAcceptsOnlySessionTokens(): void
+    {
+        $privateKey = $this->privateKey();
+        $mock = new MockHandler([
+            new Response(200, [], json_encode(['keys' => [$this->jwkFromPrivateKey($privateKey)]])),
+        ]);
+        $sdk = new DescopeSDK([
+            'projectId' => 'test_project_id',
+            'httpClient' => new Client(['handler' => HandlerStack::create($mock)]),
+        ]);
+
+        $this->assertTrue($sdk->verify($this->sessionJwt($privateKey)));
+        $this->assertTrue($sdk->verify($this->tokenJwt($privateKey, ['token_type' => 'access_token'])));
+
+        $this->assertNotSessionToken($sdk, $this->tokenJwt($privateKey, ['drn' => 'DSR']));
+        $this->assertNotSessionToken($sdk, $this->tokenJwt($privateKey, ['token_type' => 'refresh_token']));
+        $this->assertNotSessionToken($sdk, $this->tokenJwt($privateKey, ['token_type' => 'id_token']));
+        $this->assertNotSessionToken($sdk, $this->tokenJwt($privateKey, ['dkd' => 'device-key', 'dtd' => 'device-id', 'dfp' => 'fingerprint']));
+        $this->assertNotSessionToken($sdk, $this->tokenJwt($privateKey));
+    }
+
+    public function testVerifyAndRefreshSessionRejectsRefreshTokenAsSession(): void
+    {
+        $privateKey = $this->privateKey();
+        $refreshAsSession = $this->tokenJwt($privateKey, ['drn' => 'DSR', 'aud' => 'client-a']);
+        $sdk = $this->sdkWithResponses($privateKey, ['sessionJwt' => $refreshAsSession]);
+
+        $this->expectException(TokenException::class);
+        $this->expectExceptionMessage('Token is not a session token');
+        $sdk->verifyAndRefreshSession($refreshAsSession, 'refresh-token', 'client-a');
     }
 
     public function testRefreshSessionThrowsExceptionWithoutToken()
@@ -351,11 +384,26 @@ final class DescopeSDKTest extends TestCase
 
     private function sessionJwt($privateKey, array $claims = []): string
     {
+        return $this->tokenJwt($privateKey, $claims + ['drn' => 'DS']);
+    }
+
+    private function tokenJwt($privateKey, array $claims = []): string
+    {
         return $this->signedJwt(
             ['alg' => 'RS256', 'kid' => 'legit-key', 'typ' => 'JWT'],
             $claims + ['sub' => 'user-1', 'iss' => 'https://api.descope.com/test_project_id', 'exp' => time() + 300],
             $privateKey
         );
+    }
+
+    private function assertNotSessionToken(DescopeSDK $sdk, string $token): void
+    {
+        try {
+            $sdk->verify($token);
+            $this->fail('Expected a TokenException for a non-session token');
+        } catch (TokenException $e) {
+            $this->assertStringContainsString('Token is not a session token', $e->getMessage());
+        }
     }
 
     private function sdkWithResponses($privateKey, array $refreshResponse): DescopeSDK

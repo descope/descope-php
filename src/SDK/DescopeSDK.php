@@ -206,6 +206,7 @@ class DescopeSDK
 
     /**
      * Get the JWT claims if the token is valid.
+     * It does not check the token kind, so it also returns the claims of a refresh token. Use verify() to authorize a session.
      *
      * @param  string|null $token The token to extract claims from.
      * @return array The JWT claims.
