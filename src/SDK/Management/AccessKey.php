@@ -136,7 +136,7 @@ class AccessKey
             $body['roleNames'] = $roleNames;
         }
         if ($keyTenants !== null) {
-            $body['keyTenants'] = $keyTenants;
+            $body['keyTenantsList'] = ['items' => $keyTenants];
         }
 
         return $this->api->doPost(MgmtV1::$ACCESS_KEY_UPDATE_PATH, $body, true);
